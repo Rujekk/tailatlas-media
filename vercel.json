@@ -1,0 +1,1 @@
+{ "rewrites": [{ "source": "/", "destination": "/public/index.html" }, { "source": "/snapshot.json", "destination": "/public/snapshot.json" }], "functions": { "api/*.js": { "maxDuration": 60 } } }

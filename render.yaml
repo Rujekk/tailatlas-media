@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: tailatlas-media
+    runtime: node
+    plan: free
+    buildCommand: "true"
+    startCommand: npm start
+    envVars:
+      - key: COINGECKO_API_KEY
+        sync: false

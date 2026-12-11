@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LongTail Atlas — Crypto Market Structure Observatory</title>
+<meta name="description" content="Analytics, open data and editorial media for crypto market structure: majors vs mid-cap vs long tail concentration, velocity, dispersion and ATH drawdown from live CoinGecko data.">
+<style>
+  :root{--ink:#141310;--paper:#faf7f0;--accent:#b33a1f;--teal:#0f6b5c;--amber:#c98a12;--grey:#6d675c;--line:#ddd3c2}
+  *{box-sizing:border-box} body{margin:0;background:var(--paper);color:var(--ink);font-family:Georgia,serif;line-height:1.55}
+  .wrap{max-width:1020px;margin:0 auto;padding:28px 20px 60px}
+  .kicker{font-family:Helvetica,Arial,sans-serif;letter-spacing:.18em;text-transform:uppercase;font-size:12px;color:var(--accent);font-weight:700}
+  h1{font-size:clamp(30px,5vw,52px);line-height:1.05;margin:8px 0 10px}
+  .dek{font-size:19px;color:#3d382f;max-width:780px}
+  .banner{font-family:Helvetica,Arial,sans-serif;font-size:13px;border:1px solid var(--line);border-left:5px solid var(--amber);background:#fff8e8;padding:10px 14px;margin:18px 0;border-radius:4px}
+  .banner.live{border-left-color:var(--teal);background:#eef7f3}
+  .badge{display:inline-block;font-weight:700;letter-spacing:.08em;padding:2px 8px;border-radius:3px;color:#fff;background:var(--amber)}
+  .badge.live{background:var(--teal)}
+  h2{font-size:27px;margin:42px 0 6px;border-top:2px solid var(--ink);padding-top:18px}
+  .pillar{font-family:Helvetica,Arial,sans-serif;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);font-weight:700}
+  p{max-width:800px} .small{font-size:14px;color:var(--grey);font-family:Helvetica,Arial,sans-serif}
+  table{border-collapse:collapse;width:100%;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;background:#fff}
+  th,td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:right;white-space:nowrap}
+  th:first-child,td:first-child{text-align:left} th{cursor:pointer;user-select:none}
+  .scroll{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:6px}
+  .controls{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;font-family:Helvetica,Arial,sans-serif}
+  select,input{font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:#fff}
+  button{font-family:Helvetica,Arial,sans-serif;font-size:14px;padding:9px 16px;border:1px solid var(--ink);background:var(--ink);color:#fff;border-radius:4px;cursor:pointer}
+  button.ghost{background:transparent;color:var(--ink)}
+  .card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin:12px 0}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+  pre{white-space:pre-wrap;background:#fff;border:1px solid var(--line);border-radius:6px;padding:16px;font-family:ui-monospace,monospace;font-size:13px;max-height:480px;overflow:auto}
+  .pos{color:var(--teal)} .neg{color:var(--accent)}
+  footer{margin-top:48px;border-top:1px solid var(--line);padding-top:16px;font-family:Helvetica,Arial,sans-serif;font-size:13px;color:var(--grey)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kicker">LongTail Atlas · Analytics · Data · Media</div>
+  <h1>The long tail is most of the coins and almost none of the money.</h1>
+  <p class="dek">An observatory of crypto market structure — majors vs mid-cap vs long tail — with the full dataset open for download and a deterministic editorial brief generated from the same measured numbers.</p>
+  <div id="banner" class="banner">Loading dataset…</div>
+  <div id="app"></div>
+  <footer>
+    Data: <a href="https://www.coingecko.com/en/api" rel="noopener">CoinGecko API</a> (/coins/markets, top 250 by market cap, USD).
+    Cohort definitions, velocity and briefs are LongTail Atlas methodology over CoinGecko fields — not a CoinGecko rating, not financial advice.
+    Read-only analytics: no wallet connection, no signing, no custody.
+  </footer>
+</div>
+<script type="module">
+import { cohortStats, concentrationCurve, filterCoins, toCsv, toJsonExport, buildBrief, buildCardSvg, solanaLens, fmtUsd, fmtPct, fmtSignedPct, enrich } from "./lib/atlas.js";
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let dataset = null;
+const state = { tier: "all", query: "", minVelocity: "", maxDrawdownPct: "", sortBy: "rank", dir: "asc" };
+
+async function load() {
+  const onPages = location.hostname.endsWith("github.io");
+  if (!onPages) {
+    try {
+      const st = await (await fetch("/api/status")).json();
+      if (st.live) { const r = await fetch("/api/dataset"); if (r.ok) return await r.json(); }
+    } catch { /* snapshot fallback */ }
+  }
+  const snap = await (await fetch("./snapshot.json")).json();
+  return { ...snap, mode: "snapshot" };
+}
+
+function concentrationSvg(coins) {
+  const curve = concentrationCurve(coins);
+  const W = 960, H = 300, pad = 44;
+  const x = (rank) => pad + (Math.log10(rank) / Math.log10(curve.length || 250)) * (W - pad * 2);
+  const y = (share) => H - pad - share * (H - pad * 2);
+  const pts = curve.map(p => `${x(p.rank).toFixed(1)},${y(p.cumShare ?? 0).toFixed(1)}`).join(" ");
+  const marks = [1, 10, 50, 100, 250].filter(r => curve[r - 1]).map(r =>
+    `<circle cx="${x(r)}" cy="${y(curve[r-1].cumShare)}" r="4" fill="#b33a1f"/>
+     <text x="${x(r)}" y="${y(curve[r-1].cumShare) - 10}" font-size="13" font-family="Helvetica" text-anchor="middle">top ${r}: ${fmtPct(curve[r-1].cumShare)}</text>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Cumulative market cap concentration curve">
+    <line x1="${pad}" y1="${H-pad}" x2="${W-pad}" y2="${H-pad}" stroke="#ddd3c2"/>
+    <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${H-pad}" stroke="#ddd3c2"/>
+    <polyline points="${pts}" fill="none" stroke="#0f6b5c" stroke-width="2.5"/>${marks}
+    <text x="${W/2}" y="${H-8}" font-size="13" font-family="Helvetica" fill="#6d675c" text-anchor="middle">rank (log scale) → cumulative share of universe market cap</text></svg>`;
+}
+
+function scatterSvg(coins) {
+  const list = coins.map(enrich).filter(c => c.marketCapUsd > 0 && c.velocity !== null && c.velocity > 0);
+  const W = 960, H = 320, pad = 48;
+  const logM = list.map(c => Math.log10(c.marketCapUsd));
+  const logV = list.map(c => Math.log10(Math.max(c.velocity, 1e-4)));
+  const [minM, maxM] = [Math.min(...logM), Math.max(...logM)];
+  const [minV, maxV] = [Math.min(...logV), Math.max(...logV)];
+  const x = (v) => pad + ((Math.log10(v) - minM) / (maxM - minM || 1)) * (W - pad * 2);
+  const y = (v) => H - pad - ((Math.log10(Math.max(v, 1e-4)) - minV) / (maxV - minV || 1)) * (H - pad * 2);
+  const color = { "majors": "#b33a1f", "mid-cap": "#c98a12", "long-tail": "#0f6b5c" };
+  const dots = list.map(c => `<circle cx="${x(c.marketCapUsd).toFixed(1)}" cy="${y(c.velocity).toFixed(1)}" r="3.2" fill="${color[c.tier]}" opacity="0.75"><title>${esc(c.name)} (${esc(c.symbol.toUpperCase())}) mcap ${fmtUsd(c.marketCapUsd)} velocity ${c.velocity.toFixed(3)}</title></circle>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Market cap versus velocity scatter">${dots}
+    <text x="${W/2}" y="${H-8}" font-size="13" font-family="Helvetica" fill="#6d675c" text-anchor="middle">market cap (log) →</text>
+    <text x="14" y="${H/2}" font-size="13" font-family="Helvetica" fill="#6d675c" transform="rotate(-90 14 ${H/2})" text-anchor="middle">velocity: 24h volume / mcap (log)</text></svg>
+    <p class="small"><span style="color:#b33a1f">●</span> majors <span style="color:#c98a12">●</span> mid-cap <span style="color:#0f6b5c">●</span> long tail — hover any dot.</p>`;
+}
+
+function sparklineSvg(points) {
+  if (!points || points.length < 2) return "—";
+  const min = Math.min(...points), max = Math.max(...points), W = 90, H = 24;
+  const pts = points.map((v, i) => `${(i / (points.length - 1) * W).toFixed(1)},${(H - 2 - ((v - min) / (max - min || 1)) * (H - 4)).toFixed(1)}`).join(" ");
+  const up = points[points.length - 1] >= points[0];
+  return `<svg width="${W}" height="${H}"><polyline points="${pts}" fill="none" stroke="${up ? "#0f6b5c" : "#b33a1f"}" stroke-width="1.6"/></svg>`;
+}
+
+function filtered() {
+  return filterCoins(dataset.coins, {
+    tier: state.tier, query: state.query,
+    minVelocity: state.minVelocity === "" ? null : Number(state.minVelocity),
+    maxDrawdownPct: state.maxDrawdownPct === "" ? null : Number(state.maxDrawdownPct),
+    sortBy: state.sortBy, dir: state.dir,
+  });
+}
+
+function tableHtml(rows) {
+  const head = [["rank","#"],["name","Coin"],["marketCap","Market cap"],["volume","24h volume"],["velocity","Velocity"],["change24h","24h"],["change7d","7d"],["drawdown","From ATH"],["spark","7d sparkline"]];
+  const th = head.map(([k, label]) => `<th data-sort="${k}">${label}${state.sortBy === k ? (state.dir === "asc" ? " ↑" : " ↓") : ""}</th>`).join("");
+  const body = rows.map(c => `<tr>
+    <td>${c.rank ?? "—"}</td><td><strong>${esc(c.name)}</strong> <span class="small">${esc(c.symbol.toUpperCase())} · ${esc(c.tier)}</span></td>
+    <td>${fmtUsd(c.marketCapUsd)}</td><td>${fmtUsd(c.volume24hUsd)}</td>
+    <td>${c.velocity === null ? "—" : c.velocity.toFixed(3)}</td>
+    <td class="${(c.change24hPct ?? 0) >= 0 ? "pos" : "neg"}">${fmtSignedPct(c.change24hPct)}</td>
+    <td class="${(c.change7dPct ?? 0) >= 0 ? "pos" : "neg"}">${fmtSignedPct(c.change7dPct)}</td>
+    <td class="neg">${fmtSignedPct(c.athChangePct)}</td><td>${sparklineSvg(c.sparkline7d)}</td></tr>`).join("");
+  return `<div class="scroll"><table><tr>${th}</tr>${body || '<tr><td colspan="9">No coins match these filters.</td></tr>'}</table></div>`;
+}
+
+function render() {
+  const d = dataset, coins = d.coins;
+  const cohorts = cohortStats(coins);
+  const live = d.mode === "live";
+  $("#banner").className = "banner" + (live ? " live" : "");
+  $("#banner").innerHTML = `<span class="badge${live ? " live" : ""}">${live ? (d.stale ? "LIVE · STALE CACHE" : "LIVE") : "CACHED SNAPSHOT"}</span>
+    ${live ? "Measured from CoinGecko" : "Real CoinGecko data captured"} ${esc(d.fetchedAtUtc)} · top ${coins.length} coins by market cap · source: ${esc(d.source || "CoinGecko API")}.`;
+  const cohortCards = cohorts.map(c => `<div class="card">
+    <div class="pillar">${esc(c.label)}</div>
+    <p style="font-size:30px;margin:6px 0"><strong>${fmtPct(c.marketCapShare)}</strong> <span class="small">of market cap</span></p>
+    <table>
+      <tr><td>Coins</td><td>${c.n}</td></tr>
+      <tr><td>Market cap</td><td>${fmtUsd(c.marketCapUsd)}</td></tr>
+      <tr><td>24h volume share</td><td>${fmtPct(c.volumeShare)}</td></tr>
+      <tr><td>Median velocity</td><td>${c.velocity.median?.toFixed(3) ?? "—"}</td></tr>
+      <tr><td>Median 24h / 7d</td><td>${fmtSignedPct(c.change24h.median)} / ${fmtSignedPct(c.change7d.median)}</td></tr>
+      <tr><td>24h dispersion (IQR)</td><td>${c.change24h.iqr === null ? "—" : c.change24h.iqr.toFixed(1) + " pts"}</td></tr>
+      <tr><td>Median drawdown from ATH</td><td>${fmtSignedPct(c.athDrawdown.median)}</td></tr>
+      <tr><td>Advancers 24h</td><td>${c.advancers24h}/${c.n}</td></tr>
+    </table></div>`).join("");
+  $("#app").innerHTML = `
+    <h2><span class="pillar">Pillar 1 · Analytics</span><br>Market structure observatory</h2>
+    <div class="grid">${cohortCards}</div>
+    <div class="card" id="solana-lens"></div>
+    <h3>Concentration curve</h3>${concentrationSvg(coins)}
+    <h3>Size vs velocity</h3>${scatterSvg(coins)}
+    <h2><span class="pillar">Pillar 2 · Data</span><br>Open dataset, filterable</h2>
+    <div class="controls">
+      <select id="f-tier"><option value="all">All tiers</option><option value="majors">Majors</option><option value="mid-cap">Mid-cap</option><option value="long-tail">Long tail</option></select>
+      <input id="f-q" type="search" placeholder="Search name or symbol">
+      <input id="f-vel" type="number" step="0.01" min="0" placeholder="Min velocity">
+      <input id="f-dd" type="number" step="1" placeholder="Drawdown ≤ % (e.g. -80)">
+      <button id="dl-csv">Export CSV</button>
+      <button id="dl-json" class="ghost">Export JSON</button>
+    </div>
+    <p class="small" id="row-count"></p>
+    <div id="table-slot"></div>
+    <p class="small">Exports carry provenance: source, fetched_at_utc and the exact filters applied. Click a column header to sort.</p>
+    <h2><span class="pillar">Pillar 3 · Media</span><br>Editorial brief & data card</h2>
+    <p>Generated deterministically from the measured payload above — every figure traces to the dataset, nothing is written freehand.</p>
+    <pre id="brief"></pre>
+    <div class="controls">
+      <button id="copy-brief">Copy brief</button>
+      <button id="dl-brief" class="ghost">Download Markdown</button>
+      <button id="dl-card-svg" class="ghost">Download card SVG</button>
+      <button id="dl-card-png" class="ghost">Download card PNG</button>
+    </div>
+    <div class="card" id="card-slot" style="padding:8px"></div>
+    <h2>Methodology & limits</h2>
+    <p><strong>Universe.</strong> Top 250 coins by market cap from CoinGecko /coins/markets (USD). "Long tail" here means ranks 101–250 of that universe — the thousands of smaller coins beyond rank 250 are outside this measurement, stated plainly.</p>
+    <p><strong>Cohorts.</strong> Majors = ranks 1–10, mid-cap = 11–100, long tail = 101+. Velocity = 24h volume ÷ market cap. Drawdown = CoinGecko ath_change_percentage. Dispersion = interquartile range of percentage changes.</p>
+    <p><strong>Freshness.</strong> ${live ? "Live mode measures on load with a 5-minute server cache and backoff on rate limits; stale cache is badged if CoinGecko fails." : "Static hosting shows a dated snapshot, badged CACHED SNAPSHOT; run locally with your own key for live measurement."}</p>`;
+  const lens = solanaLens(coins, d.solanaIds || []);
+  $("#solana-lens").innerHTML = `<div class="pillar">Solana lens</div>
+    <p><strong>${lens.n}</strong> of the top ${coins.length} coins are in CoinGecko's <em>solana-ecosystem</em> category
+    (${lens.byTier.map(t => `${t.n} ${t.id}`).join(" · ")}), holding <strong>${fmtPct(lens.marketCapShare)}</strong> of universe market cap
+    and <strong>${fmtPct(lens.volumeShare)}</strong> of 24h volume. Median velocity ${lens.velocity.median?.toFixed(3) ?? "—"},
+    median 24h ${fmtSignedPct(lens.change24h.median)}, median drawdown from ATH ${fmtSignedPct(lens.athDrawdown.median)}.
+    Largest members: ${lens.top.map(c => esc(c.symbol.toUpperCase()) + " (#" + c.rank + ")").join(", ")}.</p>
+    <p class="small">Category membership is CoinGecko's and includes bridged assets and stablecoins present on Solana — read it as ecosystem footprint, not native-only exposure.</p>`;
+  const brief = buildBrief(coins, { fetchedAtUtc: d.fetchedAtUtc });
+  $("#brief").textContent = brief;
+  const cardSvg = buildCardSvg(coins, { fetchedAtUtc: d.fetchedAtUtc });
+  $("#card-slot").innerHTML = cardSvg.replace('width="1200" height="630"', 'width="100%"');
+  const download = (name, blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const provenance = () => ({ source: d.source || "CoinGecko API", fetchedAtUtc: d.fetchedAtUtc, filters: { ...state } });
+  const refreshTable = () => {
+    const rows = filtered();
+    $("#row-count").textContent = `${rows.length} of ${coins.length} coins shown`;
+    $("#table-slot").innerHTML = tableHtml(rows);
+    document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
+      const k = th.dataset.sort;
+      if (k === "spark" || k === "name") return;
+      if (state.sortBy === k) state.dir = state.dir === "asc" ? "desc" : "asc";
+      else { state.sortBy = k; state.dir = k === "rank" ? "asc" : "desc"; }
+      refreshTable();
+    });
+  };
+  $("#f-tier").onchange = (e) => { state.tier = e.target.value; refreshTable(); };
+  $("#f-q").oninput = (e) => { state.query = e.target.value; refreshTable(); };
+  $("#f-vel").oninput = (e) => { state.minVelocity = e.target.value; refreshTable(); };
+  $("#f-dd").oninput = (e) => { state.maxDrawdownPct = e.target.value; refreshTable(); };
+  $("#dl-csv").onclick = () => download("longtail-atlas.csv", new Blob([toCsv(filtered(), provenance())], { type: "text/csv" }));
+  $("#dl-json").onclick = () => download("longtail-atlas.json", new Blob([toJsonExport(filtered(), provenance())], { type: "application/json" }));
+  $("#copy-brief").onclick = async (e) => { await navigator.clipboard.writeText(brief); e.target.textContent = "Brief copied ✓"; };
+  $("#dl-brief").onclick = () => download("longtail-atlas-brief.md", new Blob([brief], { type: "text/markdown" }));
+  $("#dl-card-svg").onclick = () => download("longtail-atlas-card.svg", new Blob([cardSvg], { type: "image/svg+xml" }));
+  $("#dl-card-png").onclick = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200; canvas.height = 630;
+      canvas.getContext("2d").drawImage(img, 0, 0, 1200, 630);
+      canvas.toBlob((b) => download("longtail-atlas-card.png", b), "image/png");
+    };
+    img.src = URL.createObjectURL(new Blob([cardSvg], { type: "image/svg+xml" }));
+  };
+  refreshTable();
+}
+
+load().then((d) => { dataset = d; render(); })
+  .catch((e) => { $("#banner").innerHTML = `<span style="color:#b33a1f">Dataset failed to load: ${esc(e.message)}</span>`; });
+</script>
+</body>
+</html>
