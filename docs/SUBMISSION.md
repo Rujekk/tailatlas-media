@@ -12,8 +12,7 @@
 
 **Public GitHub repository:** https://github.com/Rujekk/tailatlas-media
 
-**Demo video:** PLACEHOLDER — upload `docs/demo.mp4` (53s, live run) to YouTube
-(unlisted is fine) and paste the link here before submitting.
+**Demo video:** https://youtu.be/evCGvC5icp8 (unlisted, 53s live run)
 
 **Project name and one-line pitch:** LongTail Atlas — an analytics, data and
 media observatory of crypto market structure: majors vs mid-cap vs long-tail
@@ -60,6 +59,6 @@ configs in repo): https://rujekk.github.io/tailatlas-media/
 - [x] Unit tests pass (`npm test`, 15 tests)
 - [x] Live end-to-end verified (cohorts → concentration → scatter → filter → CSV/JSON export → brief → card SVG/PNG)
 - [x] Demo video recorded from live run (`docs/demo.mp4`, 53s)
-- [ ] Upload demo video to YouTube, paste link into the form field above
+- [x] Upload demo video to YouTube (https://youtu.be/evCGvC5icp8), paste link into the form
 - [ ] Join Long Tail + Analytics, Data & Media listing on Superteam (login)
 - [ ] Paste fields, tick confirmation, submit before 15 Dec 2026 23:59 UTC
